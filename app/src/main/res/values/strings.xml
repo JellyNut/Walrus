@@ -1,0 +1,122 @@
+<resources>
+    <string name="app_name" translatable="false">Walrus</string>
+
+    <!-- Actions -->
+    <string name="action_retry">Retry</string>
+    <string name="action_allow">Allow</string>
+    <string name="action_paste">Paste</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_validate">Validate</string>
+    <string name="action_analyzing">Analyzing</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_download_format">Download %1$s</string>
+    <string name="action_check_updates">Check for updates (%1$s)</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_update_engine">Update yt-dlp engine</string>
+    <string name="cd_theme_appearance">Theme and appearance</string>
+    <string name="cd_clear_link">Clear link</string>
+    <string name="cd_video_thumbnail">Thumbnail for %1$s</string>
+    <string name="cd_cancel_download">Cancel download</string>
+
+    <!-- Engine status -->
+    <string name="engine_status_initializing">Initializing yt-dlp…</string>
+    <string name="engine_status_ready">yt-dlp %1$s · %2$s</string>
+    <string name="engine_status_error">Engine error</string>
+    <string name="engine_version_unknown">unknown</string>
+    <string name="engine_version_not_initialized">Not initialized</string>
+    <string name="engine_banner_initializing_title">Preparing local engine</string>
+    <string name="engine_banner_initializing_message">Extracting Python, yt-dlp, and FFmpeg binaries…</string>
+    <string name="engine_banner_error_title">Engine initialization failed</string>
+    <string name="error_engine_extract_binaries">Could not extract engine binaries.</string>
+
+    <!-- Permissions and storage -->
+    <string name="storage_permission_title">Direct access to Download/Walrus</string>
+    <string name="storage_permission_desc_scoped">Grant file access for direct writing (or MediaStore will be used automatically).</string>
+    <string name="storage_permission_desc_legacy">Grant storage permission to save files in Download/Walrus.</string>
+    <string name="permission_storage_granted">Storage permission granted.</string>
+    <string name="permission_storage_denied_legacy">Permission denied. Required to save files on Android 9 or lower.</string>
+    <string name="permission_notifications_denied">Without notification permission, you won\'t see progress in the status bar.</string>
+
+    <!-- URL input and empty state -->
+    <string name="empty_state_hint">Paste a link below to download</string>
+    <string name="url_input_label">Video or audio link</string>
+    <string name="url_input_placeholder" translatable="false">https://youtube.com/watch?v=...</string>
+    <string name="snackbar_link_pasted">Link pasted from clipboard.</string>
+    <string name="snackbar_clipboard_empty">Clipboard is empty.</string>
+    <string name="error_invalid_url">Enter or paste a valid URL.</string>
+    <string name="error_url_required_before_download">Enter or paste a URL before downloading.</string>
+    <string name="error_analyze_url">Could not analyze the link. Check the URL or update yt-dlp.</string>
+    <string name="video_untitled">Untitled video</string>
+
+    <!-- Download formats -->
+    <string name="download_format_title">Download format</string>
+    <string name="format_video_mp4_label">Video MP4</string>
+    <string name="format_video_mp4_description">Best video and audio quality (MP4)</string>
+    <string name="format_audio_m4a_label">Audio M4A</string>
+    <string name="format_audio_m4a_description">High-efficiency audio only (AAC/M4A)</string>
+    <string name="format_audio_mp3_label">Audio MP3</string>
+    <string name="format_audio_mp3_description">Universal compatible audio only (MP3)</string>
+
+    <!-- Download status and metrics -->
+    <string name="download_status_downloading">Downloading…</string>
+    <string name="download_status_preparing">Preparing download…</string>
+    <string name="download_status_processing">Processing…</string>
+    <string name="download_status_processing_ytdlp">Processing with yt-dlp…</string>
+    <string name="download_status_retrying_fallback">Retrying with alternative client (%1$s)…</string>
+    <string name="download_saved_title">Saved to Download/Walrus</string>
+    <string name="download_default_file_name">Saved file</string>
+    <string name="download_error_title">Download failed</string>
+    <string name="error_download_generic">An error occurred while downloading the file.</string>
+    <string name="metric_progress">Progress</string>
+    <string name="metric_speed">Speed</string>
+    <string name="metric_eta">ETA</string>
+
+    <!-- Theme bottom sheet -->
+    <string name="sheet_theme_title">Appearance &amp; theme</string>
+    <string name="theme_mode_system">System</string>
+    <string name="theme_mode_light">Light</string>
+    <string name="theme_mode_dark">Dark</string>
+    <string name="theme_dynamic_color_title">Dynamic color (Material You)</string>
+    <string name="theme_dynamic_color_desc_supported">Use wallpaper Monet color palette</string>
+    <string name="theme_dynamic_color_desc_unsupported">Requires Android 12+. Using Arctic palette.</string>
+
+    <!-- Engine update bottom sheet -->
+    <string name="sheet_engine_title">yt-dlp engine</string>
+    <string name="engine_installed_version">Installed version: %1$s</string>
+    <string name="engine_update_channel_title">Update channel</string>
+    <string name="channel_stable_label">STABLE</string>
+    <string name="channel_stable_description">Official stable yt-dlp releases</string>
+    <string name="channel_nightly_label">NIGHTLY</string>
+    <string name="channel_nightly_description">Daily builds with quick extractor fixes</string>
+    <string name="engine_updating">Updating yt-dlp…</string>
+
+    <!-- Snackbars and status messages -->
+    <string name="snackbar_download_completed">Download completed: %1$s</string>
+    <string name="snackbar_engine_initializing_wait">Wait for the engine to finish initializing.</string>
+    <string name="snackbar_engine_not_ready">The yt-dlp engine is not ready yet.</string>
+    <string name="snackbar_download_already_in_progress">A download is already in progress.</string>
+    <string name="snackbar_canceling_download">Canceling download…</string>
+    <string name="snackbar_engine_init_before_update">Initialize the engine before updating it.</string>
+    <string name="snackbar_engine_updated">yt-dlp updated (%1$s): v%2$s</string>
+    <string name="snackbar_engine_up_to_date">yt-dlp is already up to date (%1$s): v%2$s</string>
+    <string name="snackbar_engine_update_finished">Update finished (%1$s).</string>
+    <string name="snackbar_engine_update_error">Failed to update yt-dlp: %1$s</string>
+    <string name="error_no_details">no details</string>
+
+    <!-- Notifications and channels -->
+    <string name="notification_default_title">Downloading with Walrus</string>
+    <string name="notification_eta_value">ETA %1$s</string>
+    <string name="notification_completed_title">Download completed</string>
+    <string name="notification_completed_big_text">%1$s\nSaved to Download/Walrus</string>
+    <string name="notification_error_title">Download failed</string>
+    <string name="channel_progress_name">Active downloads</string>
+    <string name="channel_progress_description">Shows real-time progress for Walrus downloads</string>
+    <string name="channel_completed_name">Completed downloads</string>
+    <string name="channel_completed_description">Notifies when a download finishes or fails</string>
+
+    <!-- Storage errors -->
+    <string name="error_create_folder">Could not create folder %1$s</string>
+    <string name="error_mediastore_create_entry">Could not create MediaStore entry for %1$s</string>
+    <string name="error_mediastore_open_stream">Could not open write stream for MediaStore</string>
+</resources>
