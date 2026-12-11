@@ -1,3 +1,17 @@
+import java.util.Properties
+
+val localProperties = Properties().apply {
+    val localPropertiesFile = rootProject.file("local.properties")
+    if (localPropertiesFile.exists()) {
+        localPropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+fun getPropOrEnv(key: String): String? {
+    return localProperties.getProperty(key)?.ifEmpty { null }
+        ?: System.getenv(key)?.ifEmpty { null }
+}
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,8 +26,8 @@ android {
         applicationId = "com.walrus.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -23,9 +37,48 @@ android {
         }
     }
 
+    // Divide la APK por arquitectura para reducir el tamaño de ~200MB a ~40MB por APK
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            isUniversalApk = true
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            val storeFilePath = getPropOrEnv("RELEASE_STORE_FILE")
+                ?: getPropOrEnv("KEYSTORE_FILE")
+            val storePass = getPropOrEnv("RELEASE_STORE_PASSWORD")
+                ?: getPropOrEnv("KEYSTORE_PASSWORD")
+            val keyAliasName = getPropOrEnv("RELEASE_KEY_ALIAS")
+                ?: getPropOrEnv("KEY_ALIAS")
+            val keyPass = getPropOrEnv("RELEASE_KEY_PASSWORD")
+                ?: getPropOrEnv("KEY_PASSWORD")
+
+            if (!storeFilePath.isNullOrEmpty()) {
+                val expandedPath = storeFilePath.replace("~", System.getProperty("user.home"))
+                val keystoreFile = file(expandedPath)
+                if (keystoreFile.exists()) {
+                    storeFile = keystoreFile
+                    storePassword = storePass
+                    keyAlias = keyAliasName
+                    keyPassword = keyPass
+                }
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            val releaseSigningConfig = signingConfigs.getByName("release")
+            if (releaseSigningConfig.storeFile?.exists() == true) {
+                signingConfig = releaseSigningConfig
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -44,6 +97,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     androidResources {
@@ -77,6 +131,9 @@ dependencies {
 
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // HTTP Client (GitHub Releases / Auto-update)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Jetpack Compose + Material 3 (Material You)
     implementation(composeBom)

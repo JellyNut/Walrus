@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -117,9 +118,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.walrus.app.BuildConfig
 import com.walrus.app.R
 import com.walrus.app.data.DownloadProgressState
 import com.walrus.app.data.MediaStorageHelper
+import com.walrus.app.model.AppReleaseInfo
+import com.walrus.app.model.AppUpdateState
 import com.walrus.app.model.DownloadFormat
 import com.walrus.app.model.DownloadProgress
 import com.walrus.app.model.EngineState
@@ -127,6 +131,7 @@ import com.walrus.app.model.EngineUpdateChannel
 import com.walrus.app.model.VideoMetadata
 import com.walrus.app.model.formatDuration
 import com.walrus.app.ui.theme.ThemeMode
+import java.io.File
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -481,9 +486,24 @@ fun MainScreen(
             engineState = uiState.engineState,
             selectedChannel = uiState.updateChannel,
             isUpdating = uiState.isUpdatingEngine,
+            appUpdateState = uiState.appUpdateState,
             onChannelSelected = viewModel::setUpdateChannel,
             onUpdateNow = { viewModel.updateEngine(uiState.updateChannel) },
+            onCheckAppUpdate = { viewModel.checkForAppUpdates(silent = false) },
             onDismiss = { showEngineSheet = false }
+        )
+    }
+
+    if (uiState.showAppUpdateDialog) {
+        AppUpdateDialog(
+            appUpdateState = uiState.appUpdateState,
+            onDownloadAndInstall = { releaseInfo ->
+                viewModel.downloadAndInstallUpdate(context, releaseInfo)
+            },
+            onInstallApk = { apkFile ->
+                viewModel.installDownloadedApk(context, apkFile)
+            },
+            onDismiss = viewModel::dismissAppUpdateDialog
         )
     }
 }
@@ -1181,8 +1201,10 @@ private fun EngineUpdateBottomSheet(
     engineState: EngineState,
     selectedChannel: EngineUpdateChannel,
     isUpdating: Boolean,
+    appUpdateState: AppUpdateState,
     onChannelSelected: (EngineUpdateChannel) -> Unit,
     onUpdateNow: () -> Unit,
+    onCheckAppUpdate: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1197,6 +1219,44 @@ private fun EngineUpdateBottomSheet(
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // --- Actualizaciones de Walrus ---
+            Text(
+                text = stringResource(R.string.app_update_title),
+                style = MaterialTheme.typography.titleLarge
+            )
+
+            Text(
+                text = stringResource(R.string.app_version_label, BuildConfig.VERSION_NAME),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            OutlinedButton(
+                onClick = onCheckAppUpdate,
+                enabled = appUpdateState !is AppUpdateState.Checking && appUpdateState !is AppUpdateState.Downloading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                if (appUpdateState is AppUpdateState.Checking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(stringResource(R.string.app_update_checking))
+                } else {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_check_app_updates))
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+            // --- Actualizaciones del motor yt-dlp ---
             Text(
                 text = stringResource(R.string.sheet_engine_title),
                 style = MaterialTheme.typography.titleLarge
@@ -1268,4 +1328,173 @@ private fun EngineUpdateBottomSheet(
             }
         }
     }
+}
+
+@Composable
+private fun AppUpdateDialog(
+    appUpdateState: AppUpdateState,
+    onDownloadAndInstall: (AppReleaseInfo) -> Unit,
+    onInstallApk: (File) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val activeReleaseInfo = when (appUpdateState) {
+        is AppUpdateState.UpdateAvailable -> appUpdateState.releaseInfo
+        is AppUpdateState.ReadyToInstall -> appUpdateState.releaseInfo
+        else -> null
+    }
+
+    AlertDialog(
+        onDismissRequest = {
+            if (appUpdateState !is AppUpdateState.Downloading) {
+                onDismiss()
+            }
+        },
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.SystemUpdateAlt,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.app_update_available_title),
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (activeReleaseInfo != null) {
+                    Text(
+                        text = stringResource(
+                            R.string.app_update_version_change,
+                            BuildConfig.VERSION_NAME,
+                            activeReleaseInfo.versionName
+                        ),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    if (activeReleaseInfo.changelog.isNotBlank()) {
+                        Text(
+                            text = stringResource(R.string.app_update_changelog_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(12.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Text(
+                                text = activeReleaseInfo.changelog,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                when (appUpdateState) {
+                    is AppUpdateState.Downloading -> {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val percent = appUpdateState.percent
+                        if (percent >= 0f) {
+                            LinearProgressIndicator(
+                                progress = { percent / 100f },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.app_update_downloading, percent.toInt()),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.download_status_downloading),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            )
+                        }
+                    }
+                    is AppUpdateState.ReadyToInstall -> {
+                        Text(
+                            text = stringResource(R.string.app_update_install_now),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    is AppUpdateState.Error -> {
+                        Text(
+                            text = appUpdateState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    else -> {}
+                }
+            }
+        },
+        confirmButton = {
+            when (appUpdateState) {
+                is AppUpdateState.UpdateAvailable -> {
+                    Button(
+                        onClick = { onDownloadAndInstall(appUpdateState.releaseInfo) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.app_update_download_and_install))
+                    }
+                }
+                is AppUpdateState.Downloading -> {
+                    Button(
+                        onClick = {},
+                        enabled = false,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.download_status_downloading))
+                    }
+                }
+                is AppUpdateState.ReadyToInstall -> {
+                    Button(
+                        onClick = { onInstallApk(appUpdateState.apkFile) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.app_update_install_now))
+                    }
+                }
+                else -> {
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            if (appUpdateState !is AppUpdateState.Downloading) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.app_update_dismiss))
+                }
+            }
+        }
+    )
 }

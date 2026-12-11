@@ -119,4 +119,21 @@
     <string name="error_create_folder">Could not create folder %1$s</string>
     <string name="error_mediastore_create_entry">Could not create MediaStore entry for %1$s</string>
     <string name="error_mediastore_open_stream">Could not open write stream for MediaStore</string>
+
+    <!-- App updates -->
+    <string name="app_update_title">Walrus Update</string>
+    <string name="app_update_available_title">New version available</string>
+    <string name="app_update_version_format">Version %1$s</string>
+    <string name="app_update_version_change">Current: v%1$s  ➔  New: v%2$s</string>
+    <string name="action_check_app_updates">Check for Walrus updates</string>
+    <string name="app_update_checking">Checking for updates…</string>
+    <string name="app_update_download_and_install">Download &amp; install</string>
+    <string name="app_update_install_now">Install update</string>
+    <string name="app_update_downloading">Downloading update… %1$d%%</string>
+    <string name="app_update_up_to_date">Walrus is up to date (v%1$s)</string>
+    <string name="app_update_error">Could not check for updates: %1$s</string>
+    <string name="app_update_changelog_title">What\'s new:</string>
+    <string name="app_update_dismiss">Later</string>
+    <string name="app_version_label">Walrus v%1$s</string>
+    <string name="app_update_permission_required">Permission required to install APKs. Grant permission in Settings.</string>
 </resources>

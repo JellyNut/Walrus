@@ -70,6 +70,25 @@ sealed interface EngineState {
     data class Error(val message: String) : EngineState
 }
 
+data class AppReleaseInfo(
+    val versionName: String,
+    val tagName: String,
+    val changelog: String,
+    val downloadUrl: String,
+    val fileName: String,
+    val sizeBytes: Long
+)
+
+sealed interface AppUpdateState {
+    data object Idle : AppUpdateState
+    data object Checking : AppUpdateState
+    data class UpdateAvailable(val releaseInfo: AppReleaseInfo) : AppUpdateState
+    data object UpToDate : AppUpdateState
+    data class Downloading(val percent: Float, val downloadedBytes: Long, val totalBytes: Long) : AppUpdateState
+    data class ReadyToInstall(val apkFile: java.io.File, val releaseInfo: AppReleaseInfo) : AppUpdateState
+    data class Error(val message: String) : AppUpdateState
+}
+
 data class WalrusUiState(
     val urlInput: String = "",
     val engineState: EngineState = EngineState.Initializing,
@@ -82,6 +101,8 @@ data class WalrusUiState(
     val dynamicColor: Boolean = true,
     val updateChannel: EngineUpdateChannel = EngineUpdateChannel.STABLE,
     val isUpdatingEngine: Boolean = false,
+    val appUpdateState: AppUpdateState = AppUpdateState.Idle,
+    val showAppUpdateDialog: Boolean = false,
     val snackbarMessage: String? = null
 )
 

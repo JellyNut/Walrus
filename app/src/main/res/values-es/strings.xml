@@ -116,4 +116,21 @@
     <string name="error_create_folder">No se pudo crear la carpeta %1$s</string>
     <string name="error_mediastore_create_entry">No se pudo crear la entrada en MediaStore para %1$s</string>
     <string name="error_mediastore_open_stream">No se pudo abrir flujo de escritura para MediaStore</string>
+
+    <!-- Actualizaciones de la app -->
+    <string name="app_update_title">Actualización de Walrus</string>
+    <string name="app_update_available_title">Nueva versión disponible</string>
+    <string name="app_update_version_format">Versión %1$s</string>
+    <string name="app_update_version_change">Actual: v%1$s  ➔  Nueva: v%2$s</string>
+    <string name="action_check_app_updates">Buscar actualizaciones de Walrus</string>
+    <string name="app_update_checking">Buscando actualizaciones…</string>
+    <string name="app_update_download_and_install">Descargar e instalar</string>
+    <string name="app_update_install_now">Instalar actualización</string>
+    <string name="app_update_downloading">Descargando actualización… %1$d%%</string>
+    <string name="app_update_up_to_date">Walrus ya está actualizado (v%1$s)</string>
+    <string name="app_update_error">No se pudo comprobar actualizaciones: %1$s</string>
+    <string name="app_update_changelog_title">Novedades:</string>
+    <string name="app_update_dismiss">Más tarde</string>
+    <string name="app_version_label">Walrus v%1$s</string>
+    <string name="app_update_permission_required">Permiso necesario para instalar APKs. Concede el permiso en Ajustes.</string>
 </resources>

@@ -6,11 +6,15 @@ import android.util.Log
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.walrus.app.BuildConfig
 import com.walrus.app.R
+import com.walrus.app.data.AppUpdateManager
 import com.walrus.app.data.DownloadProgressState
 import com.walrus.app.data.DownloadStateRepository
 import com.walrus.app.data.MediaStorageHelper
 import com.walrus.app.data.YoutubeDlRequestFactory
+import com.walrus.app.model.AppReleaseInfo
+import com.walrus.app.model.AppUpdateState
 import com.walrus.app.model.DownloadFormat
 import com.walrus.app.model.EngineState
 import com.walrus.app.model.EngineUpdateChannel
@@ -28,6 +32,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
@@ -51,6 +57,7 @@ class WalrusViewModel(application: Application) : AndroidViewModel(application) 
     init {
         observeDownloadServiceState()
         initializeEngines()
+        checkForAppUpdates(silent = true)
     }
 
     /**
@@ -354,6 +361,117 @@ class WalrusViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+    }
+
+    /**
+     * Consulta la API de GitHub Releases para comprobar si hay actualizaciones de la app Walrus.
+     * Si [silent] es verdadero, ignora errores de red y no muestra avisos cuando ya está al día.
+     */
+    fun checkForAppUpdates(silent: Boolean = false) {
+        if (!silent) {
+            _uiState.update { it.copy(appUpdateState = AppUpdateState.Checking) }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val releaseInfo = AppUpdateManager.fetchLatestRelease()
+                val currentVersion = BuildConfig.VERSION_NAME
+
+                if (releaseInfo != null && AppUpdateManager.isNewerVersion(releaseInfo.versionName, currentVersion)) {
+                    _uiState.update {
+                        it.copy(
+                            appUpdateState = AppUpdateState.UpdateAvailable(releaseInfo),
+                            showAppUpdateDialog = true
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            appUpdateState = AppUpdateState.UpToDate,
+                            snackbarMessage = if (!silent) str(R.string.app_update_up_to_date, currentVersion) else it.snackbarMessage
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error al comprobar actualizaciones de Walrus", e)
+                if (!silent) {
+                    _uiState.update {
+                        it.copy(
+                            appUpdateState = AppUpdateState.Error(e.localizedMessage ?: str(R.string.error_no_details)),
+                            snackbarMessage = str(R.string.app_update_error, e.localizedMessage ?: "")
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Descarga el APK de la release e inicia la instalación.
+     */
+    fun downloadAndInstallUpdate(context: Context, releaseInfo: AppReleaseInfo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                _uiState.update {
+                    it.copy(
+                        appUpdateState = AppUpdateState.Downloading(
+                            percent = 0f,
+                            downloadedBytes = 0L,
+                            totalBytes = releaseInfo.sizeBytes
+                        ),
+                        showAppUpdateDialog = true
+                    )
+                }
+
+                val apkFile = AppUpdateManager.downloadApk(
+                    context = context,
+                    releaseInfo = releaseInfo,
+                    onProgress = { percent, downloadedBytes, totalBytes ->
+                        _uiState.update { state ->
+                            state.copy(
+                                appUpdateState = AppUpdateState.Downloading(
+                                    percent = percent,
+                                    downloadedBytes = downloadedBytes,
+                                    totalBytes = totalBytes
+                                )
+                            )
+                        }
+                    }
+                )
+
+                _uiState.update {
+                    it.copy(
+                        appUpdateState = AppUpdateState.ReadyToInstall(apkFile, releaseInfo)
+                    )
+                }
+
+                withContext(Dispatchers.Main) {
+                    AppUpdateManager.installApk(context, apkFile)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error al descargar la actualización de Walrus", e)
+                _uiState.update {
+                    it.copy(
+                        appUpdateState = AppUpdateState.Error(e.localizedMessage ?: str(R.string.error_no_details)),
+                        snackbarMessage = str(R.string.app_update_error, e.localizedMessage ?: "")
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Lanza el intent de instalación de un APK previamente descargado.
+     */
+    fun installDownloadedApk(context: Context, apkFile: File) {
+        AppUpdateManager.installApk(context, apkFile)
+    }
+
+    fun dismissAppUpdateDialog() {
+        _uiState.update { it.copy(showAppUpdateDialog = false) }
+    }
+
+    fun showAppUpdateDialog() {
+        _uiState.update { it.copy(showAppUpdateDialog = true) }
     }
 
     private fun str(@StringRes resId: Int, vararg args: Any): String =
