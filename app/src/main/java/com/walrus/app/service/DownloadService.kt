@@ -25,6 +25,7 @@ import com.walrus.app.data.MediaStorageHelper
 import com.walrus.app.data.YoutubeDlRequestFactory
 import com.walrus.app.model.DownloadFormat
 import com.walrus.app.model.DownloadProgress
+import com.walrus.app.model.DownloadQueueItem
 import com.walrus.app.model.formatDuration
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -34,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
@@ -47,6 +49,9 @@ class DownloadService : Service() {
 
     @Volatile
     private var activeProcessId: String? = null
+
+    @Volatile
+    private var isCancelledByUser: Boolean = false
     private var activeDownloadJob: Job? = null
 
     override fun onCreate() {
@@ -64,30 +69,36 @@ class DownloadService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START_DOWNLOAD -> {
-                val url = intent.getStringExtra(EXTRA_URL)?.trim().orEmpty()
-                val formatName = intent.getStringExtra(EXTRA_FORMAT)
                 val outputDirPath = intent.getStringExtra(EXTRA_OUTPUT_DIR)
                     ?: MediaStorageHelper.getPublicWalrusDir().absolutePath
-                val displayTitle = intent.getStringExtra(EXTRA_TITLE)
-                    ?.takeIf { it.isNotBlank() }
-                    ?: getString(R.string.notification_default_title)
+                val formatName = intent.getStringExtra(EXTRA_FORMAT)
+                val format = DownloadFormat.entries.firstOrNull { it.name == formatName }
+                    ?: DownloadFormat.VIDEO_MP4
 
-                if (url.isBlank()) {
+                val queueItems = extractQueueItems(intent)
+                if (queueItems.isEmpty()) {
                     stopSelf()
                     return START_NOT_STICKY
                 }
 
-                val format = DownloadFormat.entries.firstOrNull { it.name == formatName }
-                    ?: DownloadFormat.VIDEO_MP4
+                val firstItem = queueItems.first()
+                val initialTitle = if (queueItems.size > 1) {
+                    getString(R.string.notification_batch_title, 1, queueItems.size, firstItem.title)
+                } else {
+                    firstItem.title
+                }
 
                 // Inicia inmediatamente en primer plano para evitar ForegroundServiceDidNotStartInTimeException
                 val initialNotification = buildProgressNotification(
-                    title = displayTitle,
+                    title = initialTitle,
                     progress = DownloadProgress(
                         percent = -1f,
                         etaSeconds = -1L,
                         speed = "",
-                        statusLine = getString(R.string.download_status_preparing)
+                        statusLine = getString(R.string.download_status_preparing),
+                        currentItemIndex = if (queueItems.size > 1) 1 else 0,
+                        totalItems = queueItems.size,
+                        currentItemTitle = firstItem.title
                     )
                 )
                 startForegroundCompat(initialNotification)
@@ -98,10 +109,9 @@ class DownloadService : Service() {
                 }
 
                 launchDownload(
-                    url = url,
+                    items = queueItems,
                     format = format,
-                    outputDirPath = outputDirPath,
-                    displayTitle = displayTitle
+                    outputDirPath = outputDirPath
                 )
             }
             else -> {
@@ -114,6 +124,7 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        isCancelledByUser = true
         val processId = activeProcessId
         activeProcessId = null
         if (processId != null) {
@@ -121,6 +132,27 @@ class DownloadService : Service() {
         }
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun extractQueueItems(intent: Intent): List<DownloadQueueItem> {
+        val defaultTitle = getString(R.string.notification_default_title)
+        val urls = intent.getStringArrayListExtra(EXTRA_URLS)
+        if (!urls.isNullOrEmpty()) {
+            val titles = intent.getStringArrayListExtra(EXTRA_TITLES).orEmpty()
+            return urls.mapIndexedNotNull { index, rawUrl ->
+                val cleanUrl = rawUrl.trim()
+                if (cleanUrl.isBlank()) return@mapIndexedNotNull null
+                val title = titles.getOrNull(index)?.takeIf { it.isNotBlank() } ?: defaultTitle
+                DownloadQueueItem(url = cleanUrl, title = title)
+            }
+        }
+
+        val singleUrl = intent.getStringExtra(EXTRA_URL)?.trim().orEmpty()
+        if (singleUrl.isBlank()) return emptyList()
+        val singleTitle = intent.getStringExtra(EXTRA_TITLE)
+            ?.takeIf { it.isNotBlank() }
+            ?: defaultTitle
+        return listOf(DownloadQueueItem(url = singleUrl, title = singleTitle))
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -138,11 +170,13 @@ class DownloadService : Service() {
     }
 
     private fun launchDownload(
-        url: String,
+        items: List<DownloadQueueItem>,
         format: DownloadFormat,
-        outputDirPath: String,
-        displayTitle: String
+        outputDirPath: String
     ) {
+        isCancelledByUser = false
+        val isBatch = items.size > 1
+
         activeDownloadJob = serviceScope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wakeLock = powerManager.newWakeLock(
@@ -152,7 +186,7 @@ class DownloadService : Service() {
                 setReferenceCounted(false)
             }
 
-            var workingDir: File? = null
+            var rootWorkingDir: File? = null
             var useDirectPublicStorage = false
 
             try {
@@ -166,7 +200,7 @@ class DownloadService : Service() {
                 }
 
                 useDirectPublicStorage = MediaStorageHelper.hasDirectPublicWriteAccess(applicationContext)
-                workingDir = if (useDirectPublicStorage) {
+                rootWorkingDir = if (useDirectPublicStorage) {
                     File(outputDirPath).apply {
                         if (!exists() && !mkdirs()) {
                             throw IOException(getString(R.string.error_create_folder, absolutePath))
@@ -176,154 +210,131 @@ class DownloadService : Service() {
                     MediaStorageHelper.createTempDownloadDir(applicationContext)
                 }
 
-                val downloadStartMillis = System.currentTimeMillis() - 1_000L
-                val processId = "walrus_dl_$downloadStartMillis"
-                activeProcessId = processId
+                val targetRootDir = requireNotNull(rootWorkingDir)
+                var succeededCount = 0
+                var failedCount = 0
+                var lastSavedPath = outputDirPath
+                var lastSavedName = getString(R.string.download_default_file_name)
+                var lastOpenUri: Uri? = null
+                var lastMimeType: String? = null
+                var lastErrorMessage: String? = null
 
-                val initialProgress = DownloadProgress(
-                    percent = -1f,
-                    etaSeconds = -1L,
-                    speed = "",
-                    statusLine = getString(R.string.download_status_preparing)
-                )
-                DownloadStateRepository.update(DownloadProgressState.Downloading(initialProgress))
-
-                var lastNotificationUpdateMs = 0L
-                val progressCallback: (Float, Long, String) -> Unit = { progress, etaInSeconds, line ->
-                    val parsedSpeed = YoutubeDlRequestFactory.extractSpeed(line)
-                    val cleanLine = line.trim()
-                    var latestProgress = initialProgress
-
-                    DownloadStateRepository.updateProgress { previous ->
-                        latestProgress = DownloadProgress(
-                            percent = progress.coerceIn(-1f, 100f),
-                            etaSeconds = etaInSeconds,
-                            speed = parsedSpeed ?: previous?.speed.orEmpty(),
-                            statusLine = cleanLine.ifBlank { getString(R.string.download_status_processing_ytdlp) }
-                        )
-                        latestProgress
+                for ((index, item) in items.withIndex()) {
+                    if (!isActive || isCancelledByUser) {
+                        throw CancellationException("Download cancelled by user")
                     }
 
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastNotificationUpdateMs >= NOTIFICATION_THROTTLE_MS || progress >= 100f) {
-                        lastNotificationUpdateMs = now
-                        notificationManager.notify(
-                            NOTIFICATION_ID_PROGRESS,
-                            buildProgressNotification(displayTitle, latestProgress)
-                        )
-                    }
-                }
-
-                val targetDir = requireNotNull(workingDir)
-                val primaryRequest = YoutubeDlRequestFactory.buildDownloadRequest(
-                    url = url,
-                    outputDir = targetDir,
-                    format = format,
-                    playerClients = YoutubeDlRequestFactory.PRIMARY_YT_PLAYER_CLIENTS
-                )
-
-                try {
-                    YoutubeDL.getInstance().execute(primaryRequest, processId, progressCallback)
-                } catch (primaryError: Exception) {
-                    if (primaryError is CancellationException ||
-                        activeProcessId == null ||
-                        !YoutubeDlRequestFactory.shouldRetryWithFallbackClient(primaryError)
-                    ) {
-                        throw primaryError
-                    }
-
-                    Log.w(
-                        TAG,
-                        "Cliente YouTube primario falló en DownloadService; reintentando con ${YoutubeDlRequestFactory.FALLBACK_YT_PLAYER_CLIENTS}",
-                        primaryError
-                    )
-                    val retryProgress = DownloadProgress(
-                        percent = -1f,
-                        etaSeconds = -1L,
-                        speed = "",
-                        statusLine = getString(
-                            R.string.download_status_retrying_fallback,
-                            YoutubeDlRequestFactory.FALLBACK_YT_PLAYER_CLIENTS
-                        )
-                    )
-                    DownloadStateRepository.update(DownloadProgressState.Downloading(retryProgress))
-                    notificationManager.notify(
-                        NOTIFICATION_ID_PROGRESS,
-                        buildProgressNotification(displayTitle, retryProgress)
-                    )
-
-                    val fallbackRequest = YoutubeDlRequestFactory.buildDownloadRequest(
-                        url = url,
-                        outputDir = targetDir,
-                        format = format,
-                        playerClients = YoutubeDlRequestFactory.FALLBACK_YT_PLAYER_CLIENTS
-                    )
-                    YoutubeDL.getInstance().execute(fallbackRequest, processId, progressCallback)
-                }
-
-                val producedFiles = targetDir
-                    .listFiles()
-                    ?.filter { it.isFile && it.lastModified() >= downloadStartMillis }
-                    ?.sortedByDescending { it.lastModified() }
-                    .orEmpty()
-
-                val primaryFile = producedFiles.firstOrNull()
-                val finalPath: String
-                val finalName: String
-                val openUri: Uri?
-                val mimeType: String?
-
-                if (useDirectPublicStorage) {
-                    MediaStorageHelper.scanFiles(applicationContext, producedFiles)
-                    finalPath = primaryFile?.absolutePath ?: outputDirPath
-                    finalName = primaryFile?.name ?: getString(R.string.download_default_file_name)
-                    openUri = primaryFile?.let { MediaStorageHelper.getShareableUri(applicationContext, it) }
-                    mimeType = primaryFile?.let { MediaStorageHelper.guessMimeType(it) }
-                } else {
-                    if (primaryFile != null) {
-                        val exported = MediaStorageHelper.exportFileToMediaStoreDownloads(
-                            applicationContext,
-                            primaryFile
-                        )
-                        finalPath = exported.displayPath
-                        finalName = primaryFile.name
-                        openUri = exported.contentUri
-                        mimeType = MediaStorageHelper.guessMimeType(primaryFile)
+                    val currentIndex = index + 1
+                    val notificationTitle = if (isBatch) {
+                        getString(R.string.notification_batch_title, currentIndex, items.size, item.title)
                     } else {
-                        finalPath = outputDirPath
-                        finalName = getString(R.string.download_default_file_name)
-                        openUri = null
-                        mimeType = null
+                        item.title
                     }
-                    targetDir.deleteRecursively()
+
+                    val itemDir = if (useDirectPublicStorage) {
+                        targetRootDir
+                    } else {
+                        File(targetRootDir, "item_$currentIndex").apply { mkdirs() }
+                    }
+
+                    try {
+                        val exported = executeSingleItemDownload(
+                            item = item,
+                            currentIndex = currentIndex,
+                            totalItems = items.size,
+                            notificationTitle = notificationTitle,
+                            format = format,
+                            targetDir = itemDir,
+                            outputDirPath = outputDirPath,
+                            useDirectPublicStorage = useDirectPublicStorage
+                        )
+                        succeededCount++
+                        lastSavedPath = exported.savedPath
+                        lastSavedName = exported.fileName
+                        lastOpenUri = exported.openUri
+                        lastMimeType = exported.mimeType
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (isCancelledByUser) {
+                            throw CancellationException("Download cancelled by user")
+                        }
+                        if (!isBatch) {
+                            throw e
+                        }
+                        failedCount++
+                        lastErrorMessage = YoutubeDlRequestFactory.sanitizeErrorMessage(
+                            e,
+                            getString(R.string.error_download_generic)
+                        )
+                        Log.w(TAG, "Fallo al descargar elemento $currentIndex/${items.size} (${item.url})", e)
+                    } finally {
+                        activeProcessId = null
+                        if (!useDirectPublicStorage) {
+                            itemDir.deleteRecursively()
+                        }
+                    }
                 }
 
-                DownloadStateRepository.update(
-                    DownloadProgressState.Success(
-                        savedPath = finalPath,
-                        fileName = finalName
-                    )
-                )
+                if (!useDirectPublicStorage) {
+                    targetRootDir.deleteRecursively()
+                }
 
-                showCompletedNotification(
-                    fileName = finalName,
-                    contentUri = openUri,
-                    mimeType = mimeType
-                )
+                if (!isBatch) {
+                    DownloadStateRepository.update(
+                        DownloadProgressState.Success(
+                            savedPath = lastSavedPath,
+                            fileName = lastSavedName
+                        )
+                    )
+                    showCompletedNotification(
+                        fileName = lastSavedName,
+                        contentUri = lastOpenUri,
+                        mimeType = lastMimeType
+                    )
+                } else if (succeededCount > 0) {
+                    val summaryName = if (failedCount == 0) {
+                        getString(R.string.download_batch_saved_summary, succeededCount)
+                    } else {
+                        getString(
+                            R.string.download_batch_partial_summary,
+                            succeededCount,
+                            items.size,
+                            failedCount
+                        )
+                    }
+                    DownloadStateRepository.update(
+                        DownloadProgressState.Success(
+                            savedPath = outputDirPath,
+                            fileName = summaryName
+                        )
+                    )
+                    showCompletedNotification(
+                        fileName = summaryName,
+                        contentUri = if (succeededCount == 1) lastOpenUri else null,
+                        mimeType = if (succeededCount == 1) lastMimeType else null
+                    )
+                } else {
+                    val errorMessage = lastErrorMessage ?: getString(R.string.error_download_generic)
+                    DownloadStateRepository.update(DownloadProgressState.Error(errorMessage))
+                    showErrorNotification(items.first().title, errorMessage)
+                }
             } catch (e: CancellationException) {
-                if (!useDirectPublicStorage) workingDir?.deleteRecursively()
+                if (!useDirectPublicStorage) rootWorkingDir?.deleteRecursively()
                 DownloadStateRepository.update(DownloadProgressState.Idle)
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Error durante la descarga en DownloadService", e)
-                if (!useDirectPublicStorage) workingDir?.deleteRecursively()
-                val isCancelledByUser = activeProcessId == null
+                if (!useDirectPublicStorage) rootWorkingDir?.deleteRecursively()
                 if (isCancelledByUser) {
                     DownloadStateRepository.update(DownloadProgressState.Idle)
                 } else {
-                    val errorMessage = e.localizedMessage ?: getString(R.string.error_download_generic)
+                    val errorMessage = YoutubeDlRequestFactory.sanitizeErrorMessage(
+                        e,
+                        getString(R.string.error_download_generic)
+                    )
                     DownloadStateRepository.update(DownloadProgressState.Error(errorMessage))
-                    showErrorNotification(displayTitle, errorMessage)
+                    showErrorNotification(items.first().title, errorMessage)
                 }
             } finally {
                 activeProcessId = null
@@ -336,7 +347,159 @@ class DownloadService : Service() {
         }
     }
 
+    private data class ItemExportResult(
+        val savedPath: String,
+        val fileName: String,
+        val openUri: Uri?,
+        val mimeType: String?
+    )
+
+    private fun executeSingleItemDownload(
+        item: DownloadQueueItem,
+        currentIndex: Int,
+        totalItems: Int,
+        notificationTitle: String,
+        format: DownloadFormat,
+        targetDir: File,
+        outputDirPath: String,
+        useDirectPublicStorage: Boolean
+    ): ItemExportResult {
+        val downloadStartMillis = System.currentTimeMillis() - 1_000L
+        val processId = "walrus_dl_${downloadStartMillis}_$currentIndex"
+        activeProcessId = processId
+
+        val batchIndex = if (totalItems > 1) currentIndex else 0
+        val initialProgress = DownloadProgress(
+            percent = -1f,
+            etaSeconds = -1L,
+            speed = "",
+            statusLine = getString(R.string.download_status_preparing),
+            currentItemIndex = batchIndex,
+            totalItems = totalItems,
+            currentItemTitle = item.title
+        )
+        DownloadStateRepository.update(DownloadProgressState.Downloading(initialProgress))
+        notificationManager.notify(
+            NOTIFICATION_ID_PROGRESS,
+            buildProgressNotification(notificationTitle, initialProgress)
+        )
+
+        var lastNotificationUpdateMs = 0L
+        val progressCallback: (Float, Long, String) -> Unit = { progress, etaInSeconds, line ->
+            val parsedSpeed = YoutubeDlRequestFactory.extractSpeed(line)
+            val cleanLine = line.trim()
+            var latestProgress = initialProgress
+
+            DownloadStateRepository.updateProgress { previous ->
+                latestProgress = DownloadProgress(
+                    percent = progress.coerceIn(-1f, 100f),
+                    etaSeconds = etaInSeconds,
+                    speed = parsedSpeed ?: previous?.speed.orEmpty(),
+                    statusLine = cleanLine.ifBlank { getString(R.string.download_status_processing_ytdlp) },
+                    currentItemIndex = batchIndex,
+                    totalItems = totalItems,
+                    currentItemTitle = item.title
+                )
+                latestProgress
+            }
+
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastNotificationUpdateMs >= NOTIFICATION_THROTTLE_MS || progress >= 100f) {
+                lastNotificationUpdateMs = now
+                notificationManager.notify(
+                    NOTIFICATION_ID_PROGRESS,
+                    buildProgressNotification(notificationTitle, latestProgress)
+                )
+            }
+        }
+
+        val primaryRequest = YoutubeDlRequestFactory.buildDownloadRequest(
+            url = item.url,
+            outputDir = targetDir,
+            format = format,
+            playerClients = YoutubeDlRequestFactory.PRIMARY_YT_PLAYER_CLIENTS
+        )
+
+        try {
+            YoutubeDL.getInstance().execute(primaryRequest, processId, progressCallback)
+        } catch (primaryError: Exception) {
+            if (primaryError is CancellationException ||
+                isCancelledByUser ||
+                !YoutubeDlRequestFactory.shouldRetryWithFallbackClient(primaryError)
+            ) {
+                throw primaryError
+            }
+
+            Log.w(
+                TAG,
+                "Cliente YouTube primario falló en DownloadService; reintentando con ${YoutubeDlRequestFactory.FALLBACK_YT_PLAYER_CLIENTS}",
+                primaryError
+            )
+            val retryProgress = DownloadProgress(
+                percent = -1f,
+                etaSeconds = -1L,
+                speed = "",
+                statusLine = getString(
+                    R.string.download_status_retrying_fallback,
+                    YoutubeDlRequestFactory.FALLBACK_YT_PLAYER_CLIENTS
+                ),
+                currentItemIndex = batchIndex,
+                totalItems = totalItems,
+                currentItemTitle = item.title
+            )
+            DownloadStateRepository.update(DownloadProgressState.Downloading(retryProgress))
+            notificationManager.notify(
+                NOTIFICATION_ID_PROGRESS,
+                buildProgressNotification(notificationTitle, retryProgress)
+            )
+
+            val fallbackRequest = YoutubeDlRequestFactory.buildDownloadRequest(
+                url = item.url,
+                outputDir = targetDir,
+                format = format,
+                playerClients = YoutubeDlRequestFactory.FALLBACK_YT_PLAYER_CLIENTS
+            )
+            YoutubeDL.getInstance().execute(fallbackRequest, processId, progressCallback)
+        }
+
+        val producedFiles = targetDir
+            .listFiles()
+            ?.filter { it.isFile && it.lastModified() >= downloadStartMillis }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+
+        val primaryFile = producedFiles.firstOrNull()
+        return if (useDirectPublicStorage) {
+            MediaStorageHelper.scanFiles(applicationContext, producedFiles)
+            ItemExportResult(
+                savedPath = primaryFile?.absolutePath ?: outputDirPath,
+                fileName = primaryFile?.name ?: getString(R.string.download_default_file_name),
+                openUri = primaryFile?.let { MediaStorageHelper.getShareableUri(applicationContext, it) },
+                mimeType = primaryFile?.let { MediaStorageHelper.guessMimeType(it) }
+            )
+        } else if (primaryFile != null) {
+            val exported = MediaStorageHelper.exportFileToMediaStoreDownloads(
+                applicationContext,
+                primaryFile
+            )
+            ItemExportResult(
+                savedPath = exported.displayPath,
+                fileName = primaryFile.name,
+                openUri = exported.contentUri,
+                mimeType = MediaStorageHelper.guessMimeType(primaryFile)
+            )
+        } else {
+            ItemExportResult(
+                savedPath = outputDirPath,
+                fileName = getString(R.string.download_default_file_name),
+                openUri = null,
+                mimeType = null
+            )
+        }
+    }
+
     private fun cancelActiveDownload() {
+        isCancelledByUser = true
         val processId = activeProcessId
         activeProcessId = null
         serviceScope.launch {
@@ -517,9 +680,11 @@ class DownloadService : Service() {
         const val ACTION_CANCEL_DOWNLOAD = "com.walrus.app.action.CANCEL_DOWNLOAD"
 
         const val EXTRA_URL = "extra_url"
+        const val EXTRA_URLS = "extra_urls"
         const val EXTRA_FORMAT = "extra_format"
         const val EXTRA_OUTPUT_DIR = "extra_output_dir"
         const val EXTRA_TITLE = "extra_title"
+        const val EXTRA_TITLES = "extra_titles"
 
         fun startDownload(
             context: Context,
@@ -534,6 +699,23 @@ class DownloadService : Service() {
                 putExtra(EXTRA_FORMAT, format.name)
                 putExtra(EXTRA_OUTPUT_DIR, outputDirPath)
                 putExtra(EXTRA_TITLE, title)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun startPlaylistDownload(
+            context: Context,
+            items: List<DownloadQueueItem>,
+            format: DownloadFormat,
+            outputDirPath: String
+        ) {
+            if (items.isEmpty()) return
+            val intent = Intent(context, DownloadService::class.java).apply {
+                action = ACTION_START_DOWNLOAD
+                putStringArrayListExtra(EXTRA_URLS, ArrayList(items.map { it.url }))
+                putStringArrayListExtra(EXTRA_TITLES, ArrayList(items.map { it.title }))
+                putExtra(EXTRA_FORMAT, format.name)
+                putExtra(EXTRA_OUTPUT_DIR, outputDirPath)
             }
             ContextCompat.startForegroundService(context, intent)
         }

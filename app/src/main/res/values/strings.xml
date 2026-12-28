@@ -39,8 +39,8 @@
     <string name="permission_notifications_denied">Without notification permission, you won\'t see progress in the status bar.</string>
 
     <!-- URL input and empty state -->
-    <string name="empty_state_hint">Paste a link below to download</string>
-    <string name="url_input_label">Video or audio link</string>
+    <string name="empty_state_hint">Paste a video or playlist link below to download</string>
+    <string name="url_input_label">Video, audio, or playlist link</string>
     <string name="url_input_placeholder" translatable="false">https://youtube.com/watch?v=...</string>
     <string name="snackbar_link_pasted">Link pasted from clipboard.</string>
     <string name="snackbar_clipboard_empty">Clipboard is empty.</string>
@@ -48,6 +48,14 @@
     <string name="error_url_required_before_download">Enter or paste a URL before downloading.</string>
     <string name="error_analyze_url">Could not analyze the link. Check the URL or update yt-dlp.</string>
     <string name="video_untitled">Untitled video</string>
+    <string name="playlist_untitled">Untitled playlist</string>
+    <string name="playlist_video_count">%1$d videos</string>
+    <string name="playlist_selected_count">%1$d of %2$d selected</string>
+    <string name="action_select_all">Select all</string>
+    <string name="action_deselect_all">Deselect all</string>
+    <string name="action_download_selected_format">Download %1$d (%2$s)</string>
+    <string name="error_playlist_empty">No downloadable videos were found in this playlist.</string>
+    <string name="error_no_videos_selected">Select at least one video to download.</string>
 
     <!-- Download formats -->
     <string name="download_format_title">Download format</string>
@@ -60,12 +68,16 @@
 
     <!-- Download status and metrics -->
     <string name="download_status_downloading">Downloading…</string>
+    <string name="download_status_downloading_batch">Downloading %1$d of %2$d…</string>
     <string name="download_status_preparing">Preparing download…</string>
     <string name="download_status_processing">Processing…</string>
     <string name="download_status_processing_ytdlp">Processing with yt-dlp…</string>
     <string name="download_status_retrying_fallback">Retrying with alternative client (%1$s)…</string>
     <string name="download_saved_title">Saved to Download/Walrus</string>
     <string name="download_default_file_name">Saved file</string>
+    <string name="download_batch_saved_summary">%1$d videos saved</string>
+    <string name="download_batch_partial_summary">%1$d of %2$d videos saved (%3$d failed)</string>
+    <string name="notification_batch_title">%1$d/%2$d · %3$s</string>
     <string name="download_error_title">Download failed</string>
     <string name="error_download_generic">An error occurred while downloading the file.</string>
     <string name="metric_progress">Progress</string>

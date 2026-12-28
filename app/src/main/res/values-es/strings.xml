@@ -37,14 +37,22 @@
     <string name="permission_notifications_denied">Sin permiso de notificaciones no verás el progreso en la barra de estado.</string>
 
     <!-- Entrada de URL y estado vacío -->
-    <string name="empty_state_hint">Pega un enlace abajo para descargar</string>
-    <string name="url_input_label">Enlace de video o audio</string>
+    <string name="empty_state_hint">Pega un enlace de video o playlist abajo para descargar</string>
+    <string name="url_input_label">Enlace de video, audio o playlist</string>
     <string name="snackbar_link_pasted">Enlace pegado desde el portapapeles.</string>
     <string name="snackbar_clipboard_empty">El portapapeles está vacío.</string>
     <string name="error_invalid_url">Ingresa o pega una URL válida.</string>
     <string name="error_url_required_before_download">Ingresa o pega una URL antes de descargar.</string>
     <string name="error_analyze_url">No se pudo analizar el enlace. Verifica la URL o actualiza yt-dlp.</string>
     <string name="video_untitled">Video sin título</string>
+    <string name="playlist_untitled">Playlist sin título</string>
+    <string name="playlist_video_count">%1$d videos</string>
+    <string name="playlist_selected_count">%1$d de %2$d seleccionados</string>
+    <string name="action_select_all">Seleccionar todo</string>
+    <string name="action_deselect_all">Deseleccionar todo</string>
+    <string name="action_download_selected_format">Descargar %1$d (%2$s)</string>
+    <string name="error_playlist_empty">No se encontraron videos descargables en esta playlist.</string>
+    <string name="error_no_videos_selected">Selecciona al menos un video para descargar.</string>
 
     <!-- Formatos de descarga -->
     <string name="download_format_title">Formato de descarga</string>
@@ -57,12 +65,16 @@
 
     <!-- Estado y métricas de descarga -->
     <string name="download_status_downloading">Descargando…</string>
+    <string name="download_status_downloading_batch">Descargando %1$d de %2$d…</string>
     <string name="download_status_preparing">Preparando descarga…</string>
     <string name="download_status_processing">Procesando…</string>
     <string name="download_status_processing_ytdlp">Procesando con yt-dlp…</string>
     <string name="download_status_retrying_fallback">Reintentando con cliente alternativo (%1$s)…</string>
     <string name="download_saved_title">Guardado en Download/Walrus</string>
     <string name="download_default_file_name">Archivo guardado</string>
+    <string name="download_batch_saved_summary">%1$d videos guardados</string>
+    <string name="download_batch_partial_summary">%1$d de %2$d videos guardados (%3$d con error)</string>
+    <string name="notification_batch_title">%1$d/%2$d · %3$s</string>
     <string name="download_error_title">Error en la descarga</string>
     <string name="error_download_generic">Ocurrió un error al descargar el archivo.</string>
     <string name="metric_progress">Progreso</string>

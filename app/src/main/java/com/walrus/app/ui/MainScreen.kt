@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,16 +30,20 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -60,6 +65,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -96,6 +102,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -128,6 +135,8 @@ import com.walrus.app.model.DownloadFormat
 import com.walrus.app.model.DownloadProgress
 import com.walrus.app.model.EngineState
 import com.walrus.app.model.EngineUpdateChannel
+import com.walrus.app.model.PlaylistEntryItem
+import com.walrus.app.model.PlaylistMetadata
 import com.walrus.app.model.VideoMetadata
 import com.walrus.app.model.formatDuration
 import com.walrus.app.ui.theme.ThemeMode
@@ -302,7 +311,7 @@ fun MainScreen(
             // Mientras no se haya analizado un enlace, el input descansa abajo para uso con una mano.
             // Al pulsar "Analizar" sube suavemente para desplegar la vista previa debajo;
             // al pulsar "Limpiar" regresa a la parte inferior.
-            val isDockedAtBottom = uiState.videoMetadata == null && !uiState.isAnalyzing
+            val isDockedAtBottom = !uiState.hasAnalyzedContent && !uiState.isAnalyzing
             val availableTopSpace = (
                 viewportHeight - 24.dp - topBannersHeight - urlCardHeight - downloadStatusHeight
             ).coerceAtLeast(0.dp)
@@ -402,7 +411,7 @@ fun MainScreen(
                         isEngineReady = uiState.engineState is EngineState.Ready,
                         isAnalyzing = uiState.isAnalyzing,
                         analyzeError = uiState.analyzeError,
-                        hasMetadata = uiState.videoMetadata != null,
+                        hasMetadata = uiState.hasAnalyzedContent,
                         onUrlChange = viewModel::onUrlChange,
                         onPasteClick = {
                             val clipText = clipboardManager.getText()?.text?.trim().orEmpty()
@@ -437,6 +446,30 @@ fun MainScreen(
                                 metadata = metadata,
                                 selectedFormat = uiState.selectedFormat,
                                 isDownloading = uiState.downloadState is DownloadProgressState.Downloading,
+                                onFormatSelected = viewModel::onFormatSelected,
+                                onDownloadClick = triggerDownload
+                            )
+                        }
+                    }
+                }
+
+                // 4b. Tarjeta de playlist con selección individual de videos
+                AnimatedVisibility(
+                    visible = uiState.playlistMetadata != null,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    uiState.playlistMetadata?.let { playlist ->
+                        Column {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            PlaylistPreviewCard(
+                                playlist = playlist,
+                                selectedFormat = uiState.selectedFormat,
+                                isDownloading = uiState.downloadState is DownloadProgressState.Downloading,
+                                onToggleItem = viewModel::togglePlaylistItem,
+                                onToggleSelectAll = {
+                                    viewModel.setAllPlaylistItemsSelected(!playlist.allSelected)
+                                },
                                 onFormatSelected = viewModel::onFormatSelected,
                                 onDownloadClick = triggerDownload
                             )
@@ -679,7 +712,13 @@ private fun UrlInputCard(
                 singleLine = true,
                 isError = analyzeError != null,
                 supportingText = analyzeError?.let { errorMsg ->
-                    { Text(text = errorMsg) }
+                    {
+                        Text(
+                            text = errorMsg,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 },
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
@@ -831,50 +870,10 @@ private fun VideoPreviewCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Selector rápido de formato: Video MP4 o Solo Audio M4A/MP3
-            Text(
-                text = stringResource(R.string.download_format_title),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                DownloadFormat.entries.forEach { format ->
-                    val icon = when (format) {
-                        DownloadFormat.VIDEO_MP4 -> Icons.Rounded.Videocam
-                        DownloadFormat.AUDIO_M4A -> Icons.Rounded.MusicNote
-                        DownloadFormat.AUDIO_MP3 -> Icons.Rounded.AudioFile
-                    }
-                    FilterChip(
-                        selected = selectedFormat == format,
-                        onClick = { onFormatSelected(format) },
-                        enabled = !isDownloading,
-                        label = {
-                            Text(
-                                text = stringResource(format.labelRes),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            Text(
-                text = stringResource(selectedFormat.descriptionRes),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            FormatSelectorSection(
+                selectedFormat = selectedFormat,
+                isDownloading = isDownloading,
+                onFormatSelected = onFormatSelected
             )
 
             Button(
@@ -903,6 +902,365 @@ private fun VideoPreviewCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PlaylistPreviewCard(
+    playlist: PlaylistMetadata,
+    selectedFormat: DownloadFormat,
+    isDownloading: Boolean,
+    onToggleItem: (Int) -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onFormatSelected: (DownloadFormat) -> Unit,
+    onDownloadClick: () -> Unit
+) {
+    val selectedCount = playlist.selectedCount
+
+    ElevatedCard(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Cabecera compacta de la playlist
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!playlist.thumbnailUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(playlist.thumbnailUrl)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = stringResource(R.string.cd_video_thumbnail, playlist.title),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = playlist.entries.size.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = playlist.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val subtitleParts = buildList {
+                        playlist.uploader?.let { add(it) }
+                        add(stringResource(R.string.playlist_video_count, playlist.entries.size))
+                    }
+                    Text(
+                        text = subtitleParts.joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Barra de conteo y seleccionar / deseleccionar todo
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.playlist_selected_count,
+                        selectedCount,
+                        playlist.entries.size
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                TextButton(
+                    onClick = onToggleSelectAll,
+                    enabled = !isDownloading,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (playlist.allSelected) {
+                                R.string.action_deselect_all
+                            } else {
+                                R.string.action_select_all
+                            }
+                        )
+                    )
+                }
+            }
+
+            // Lista desplazable de videos con checkbox para desmarcar los que no interesen
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp)
+                ) {
+                    itemsIndexed(
+                        items = playlist.entries,
+                        key = { index, item -> "${index}_${item.id}" }
+                    ) { index, entry ->
+                        PlaylistEntryRow(
+                            index = index + 1,
+                            entry = entry,
+                            enabled = !isDownloading,
+                            onToggle = { onToggleItem(index) }
+                        )
+                        if (index < playlist.entries.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            FormatSelectorSection(
+                selectedFormat = selectedFormat,
+                isDownloading = isDownloading,
+                onFormatSelected = onFormatSelected
+            )
+
+            Button(
+                onClick = onDownloadClick,
+                enabled = !isDownloading && selectedCount > 0,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isDownloading) {
+                        stringResource(R.string.download_status_downloading)
+                    } else {
+                        stringResource(
+                            R.string.action_download_selected_format,
+                            selectedCount,
+                            selectedFormat.extension.uppercase(Locale.ROOT)
+                        )
+                    },
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistEntryRow(
+    index: Int,
+    entry: PlaylistEntryItem,
+    enabled: Boolean,
+    onToggle: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onToggle)
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .alpha(if (entry.isSelected) 1f else 0.52f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Checkbox(
+            checked = entry.isSelected,
+            onCheckedChange = { onToggle() },
+            enabled = enabled
+        )
+
+        Box(
+            modifier = Modifier
+                .width(76.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!entry.thumbnailUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(entry.thumbnailUrl)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = stringResource(R.string.cd_video_thumbnail, entry.title),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Videocam,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            if (entry.durationSeconds > 0L) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(3.dp)
+                ) {
+                    Text(
+                        text = formatDuration(entry.durationSeconds),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = "$index. ${entry.title}",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!entry.uploader.isNullOrBlank()) {
+                Text(
+                    text = entry.uploader,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormatSelectorSection(
+    selectedFormat: DownloadFormat,
+    isDownloading: Boolean,
+    onFormatSelected: (DownloadFormat) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = stringResource(R.string.download_format_title),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DownloadFormat.entries.forEach { format ->
+                val icon = when (format) {
+                    DownloadFormat.VIDEO_MP4 -> Icons.Rounded.Videocam
+                    DownloadFormat.AUDIO_M4A -> Icons.Rounded.MusicNote
+                    DownloadFormat.AUDIO_MP3 -> Icons.Rounded.AudioFile
+                }
+                FilterChip(
+                    selected = selectedFormat == format,
+                    onClick = { onFormatSelected(format) },
+                    enabled = !isDownloading,
+                    label = {
+                        Text(
+                            text = stringResource(format.labelRes),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        Text(
+            text = stringResource(selectedFormat.descriptionRes),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -996,7 +1354,9 @@ private fun DownloadStatusSection(
                     Text(
                         text = downloadState.message,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onErrorContainer
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis
                     )
                     TextButton(onClick = onRetryClick) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null)
@@ -1029,11 +1389,33 @@ private fun DownloadProgressCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = stringResource(R.string.download_status_downloading),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = if (progress.isBatch) {
+                            stringResource(
+                                R.string.download_status_downloading_batch,
+                                progress.currentItemIndex,
+                                progress.totalItems
+                            )
+                        } else {
+                            stringResource(R.string.download_status_downloading)
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (progress.isBatch && progress.currentItemTitle.isNotBlank()) {
+                        Text(
+                            text = progress.currentItemTitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 FilledTonalIconButton(
                     onClick = onCancelClick,
                     modifier = Modifier.size(36.dp)

@@ -57,12 +57,51 @@ data class VideoMetadata(
     val extractor: String?
 )
 
+data class PlaylistEntryItem(
+    val id: String,
+    val url: String,
+    val title: String,
+    val uploader: String?,
+    val durationSeconds: Long,
+    val thumbnailUrl: String?,
+    val isSelected: Boolean = true
+)
+
+data class PlaylistMetadata(
+    val url: String,
+    val title: String,
+    val uploader: String?,
+    val thumbnailUrl: String?,
+    val extractor: String?,
+    val entries: List<PlaylistEntryItem>
+) {
+    val selectedCount: Int
+        get() = entries.count { it.isSelected }
+
+    val allSelected: Boolean
+        get() = entries.isNotEmpty() && entries.all { it.isSelected }
+
+    val selectedEntries: List<PlaylistEntryItem>
+        get() = entries.filter { it.isSelected }
+}
+
+data class DownloadQueueItem(
+    val url: String,
+    val title: String
+)
+
 data class DownloadProgress(
     val percent: Float = -1f,
     val etaSeconds: Long = -1L,
     val speed: String = "",
-    val statusLine: String = ""
-)
+    val statusLine: String = "",
+    val currentItemIndex: Int = 0,
+    val totalItems: Int = 0,
+    val currentItemTitle: String = ""
+) {
+    val isBatch: Boolean
+        get() = totalItems > 1
+}
 
 sealed interface EngineState {
     data object Initializing : EngineState
@@ -95,6 +134,7 @@ data class WalrusUiState(
     val isAnalyzing: Boolean = false,
     val analyzeError: String? = null,
     val videoMetadata: VideoMetadata? = null,
+    val playlistMetadata: PlaylistMetadata? = null,
     val selectedFormat: DownloadFormat = DownloadFormat.VIDEO_MP4,
     val downloadState: DownloadProgressState = DownloadProgressState.Idle,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -104,7 +144,10 @@ data class WalrusUiState(
     val appUpdateState: AppUpdateState = AppUpdateState.Idle,
     val showAppUpdateDialog: Boolean = false,
     val snackbarMessage: String? = null
-)
+) {
+    val hasAnalyzedContent: Boolean
+        get() = videoMetadata != null || playlistMetadata != null
+}
 
 fun formatDuration(totalSeconds: Long): String {
     if (totalSeconds <= 0L) return "--:--"

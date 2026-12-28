@@ -16,8 +16,11 @@ import com.walrus.app.data.YoutubeDlRequestFactory
 import com.walrus.app.model.AppReleaseInfo
 import com.walrus.app.model.AppUpdateState
 import com.walrus.app.model.DownloadFormat
+import com.walrus.app.model.DownloadQueueItem
 import com.walrus.app.model.EngineState
 import com.walrus.app.model.EngineUpdateChannel
+import com.walrus.app.model.PlaylistEntryItem
+import com.walrus.app.model.PlaylistMetadata
 import com.walrus.app.model.VideoMetadata
 import com.walrus.app.model.WalrusUiState
 import com.walrus.app.service.DownloadService
@@ -33,8 +36,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
@@ -159,13 +165,33 @@ class WalrusViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 urlInput = "",
                 analyzeError = null,
-                videoMetadata = null
+                videoMetadata = null,
+                playlistMetadata = null
             )
         }
     }
 
     fun onFormatSelected(format: DownloadFormat) {
         _uiState.update { it.copy(selectedFormat = format) }
+    }
+
+    fun togglePlaylistItem(index: Int) {
+        _uiState.update { state ->
+            val playlist = state.playlistMetadata ?: return@update state
+            if (index !in playlist.entries.indices) return@update state
+            val updatedEntries = playlist.entries.mapIndexed { idx, item ->
+                if (idx == index) item.copy(isSelected = !item.isSelected) else item
+            }
+            state.copy(playlistMetadata = playlist.copy(entries = updatedEntries))
+        }
+    }
+
+    fun setAllPlaylistItemsSelected(selected: Boolean) {
+        _uiState.update { state ->
+            val playlist = state.playlistMetadata ?: return@update state
+            val updatedEntries = playlist.entries.map { it.copy(isSelected = selected) }
+            state.copy(playlistMetadata = playlist.copy(entries = updatedEntries))
+        }
     }
 
     fun setThemeMode(mode: ThemeMode) {
@@ -192,7 +218,8 @@ class WalrusViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * Extrae metadatos del enlace con yt-dlp sin iniciar la descarga todavía.
+     * Extrae metadatos del enlace (video individual o playlist completa con `--flat-playlist --dump-single-json`)
+     * sin iniciar la descarga todavía.
      */
     fun analyzeUrl(overrideUrl: String? = null) {
         val targetUrl = (overrideUrl ?: _uiState.value.urlInput).trim()
@@ -210,18 +237,18 @@ class WalrusViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 urlInput = targetUrl,
                 isAnalyzing = true,
-                analyzeError = null
+                analyzeError = null,
+                videoMetadata = null,
+                playlistMetadata = null
             )
         }
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val info = try {
-                    YoutubeDL.getInstance().getInfo(
-                        YoutubeDlRequestFactory.buildInfoRequest(
-                            targetUrl,
-                            YoutubeDlRequestFactory.PRIMARY_YT_PLAYER_CLIENTS
-                        )
+                val json = try {
+                    executeAnalyzeJson(
+                        targetUrl,
+                        YoutubeDlRequestFactory.PRIMARY_YT_PLAYER_CLIENTS
                     )
                 } catch (primaryError: Exception) {
                     if (!YoutubeDlRequestFactory.shouldRetryWithFallbackClient(primaryError)) {
@@ -229,31 +256,50 @@ class WalrusViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     Log.w(
                         TAG,
-                        "Cliente YouTube primario falló en getInfo; reintentando con ${YoutubeDlRequestFactory.FALLBACK_YT_PLAYER_CLIENTS}",
+                        "Cliente YouTube primario falló en analyzeUrl; reintentando con ${YoutubeDlRequestFactory.FALLBACK_YT_PLAYER_CLIENTS}",
                         primaryError
                     )
-                    YoutubeDL.getInstance().getInfo(
-                        YoutubeDlRequestFactory.buildInfoRequest(
-                            targetUrl,
-                            YoutubeDlRequestFactory.FALLBACK_YT_PLAYER_CLIENTS
-                        )
+                    executeAnalyzeJson(
+                        targetUrl,
+                        YoutubeDlRequestFactory.FALLBACK_YT_PLAYER_CLIENTS
                     )
                 }
 
-                val metadata = VideoMetadata(
-                    url = targetUrl,
-                    title = info.title?.takeIf { it.isNotBlank() } ?: str(R.string.video_untitled),
-                    uploader = info.uploader?.takeIf { it.isNotBlank() },
-                    durationSeconds = info.duration.toLong(),
-                    thumbnailUrl = info.thumbnail?.takeIf { it.isNotBlank() },
-                    extractor = info.extractor?.takeIf { it.isNotBlank() }
-                )
-                _uiState.update {
-                    it.copy(
-                        isAnalyzing = false,
-                        videoMetadata = metadata,
-                        analyzeError = null
-                    )
+                val type = json.optNonNullString("_type")?.lowercase(Locale.ROOT)
+                val entriesArray = json.optJSONArray("entries")
+                if (entriesArray != null &&
+                    (type == "playlist" || type == "multi_video" || entriesArray.length() > 1)
+                ) {
+                    val playlist = parsePlaylistMetadata(targetUrl, json, entriesArray)
+                    if (playlist.entries.isEmpty()) {
+                        _uiState.update {
+                            it.copy(
+                                isAnalyzing = false,
+                                videoMetadata = null,
+                                playlistMetadata = null,
+                                analyzeError = str(R.string.error_playlist_empty)
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isAnalyzing = false,
+                                videoMetadata = null,
+                                playlistMetadata = playlist,
+                                analyzeError = null
+                            )
+                        }
+                    }
+                } else {
+                    val metadata = parseSingleVideoMetadata(targetUrl, json)
+                    _uiState.update {
+                        it.copy(
+                            isAnalyzing = false,
+                            videoMetadata = metadata,
+                            playlistMetadata = null,
+                            analyzeError = null
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error al analizar URL", e)
@@ -261,12 +307,154 @@ class WalrusViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         isAnalyzing = false,
                         videoMetadata = null,
-                        analyzeError = e.localizedMessage
-                            ?: str(R.string.error_analyze_url)
+                        playlistMetadata = null,
+                        analyzeError = YoutubeDlRequestFactory.sanitizeErrorMessage(
+                            e,
+                            str(R.string.error_analyze_url)
+                        )
                     )
                 }
             }
         }
+    }
+
+    private fun executeAnalyzeJson(targetUrl: String, playerClients: String): JSONObject {
+        val request = YoutubeDlRequestFactory.buildAnalyzeRequest(targetUrl, playerClients)
+        val response = YoutubeDL.getInstance().execute(request)
+        val rawOutput = response.out
+        val jsonStart = rawOutput.indexOf('{')
+        if (jsonStart < 0) {
+            val stderr = response.err.trim()
+            throw IllegalStateException(stderr.ifBlank { str(R.string.error_analyze_url) })
+        }
+        return JSONObject(rawOutput.substring(jsonStart))
+    }
+
+    private fun parseSingleVideoMetadata(targetUrl: String, json: JSONObject): VideoMetadata {
+        return VideoMetadata(
+            url = json.optNonNullString("webpage_url") ?: targetUrl,
+            title = json.optNonNullString("title") ?: str(R.string.video_untitled),
+            uploader = json.optNonNullString("uploader") ?: json.optNonNullString("channel"),
+            durationSeconds = json.optDurationSeconds(),
+            thumbnailUrl = extractBestThumbnail(json),
+            extractor = json.optNonNullString("extractor") ?: json.optNonNullString("extractor_key")
+        )
+    }
+
+    private fun parsePlaylistMetadata(
+        targetUrl: String,
+        json: JSONObject,
+        entriesArray: JSONArray
+    ): PlaylistMetadata {
+        val rootExtractor = json.optNonNullString("extractor") ?: json.optNonNullString("extractor_key")
+        val isYouTubeRoot = rootExtractor?.contains("youtube", ignoreCase = true) == true ||
+            targetUrl.contains("youtube.com", ignoreCase = true) ||
+            targetUrl.contains("youtu.be", ignoreCase = true)
+
+        val entries = buildList {
+            for (i in 0 until entriesArray.length()) {
+                val entry = entriesArray.optJSONObject(i) ?: continue
+                val rawTitle = entry.optNonNullString("title")
+                val duration = entry.optDurationSeconds()
+                if (rawTitle != null && isUnavailableEntryTitle(rawTitle) && duration <= 0L) {
+                    continue
+                }
+
+                val entryId = entry.optNonNullString("id") ?: "item_$i"
+                val ieKey = entry.optNonNullString("ie_key") ?: entry.optNonNullString("extractor")
+                val isYouTubeEntry = ieKey?.contains("youtube", ignoreCase = true) == true || isYouTubeRoot
+
+                val resolvedUrl = resolveEntryUrl(entry, entryId, isYouTubeEntry) ?: continue
+                val thumbnail = extractBestThumbnail(entry) ?: if (isYouTubeEntry && YOUTUBE_ID_REGEX.matches(entryId)) {
+                    "https://i.ytimg.com/vi/$entryId/hqdefault.jpg"
+                } else {
+                    null
+                }
+
+                add(
+                    PlaylistEntryItem(
+                        id = entryId,
+                        url = resolvedUrl,
+                        title = rawTitle ?: str(R.string.video_untitled),
+                        uploader = entry.optNonNullString("uploader") ?: entry.optNonNullString("channel"),
+                        durationSeconds = duration,
+                        thumbnailUrl = thumbnail,
+                        isSelected = true
+                    )
+                )
+            }
+        }
+
+        return PlaylistMetadata(
+            url = json.optNonNullString("webpage_url") ?: targetUrl,
+            title = json.optNonNullString("title") ?: str(R.string.playlist_untitled),
+            uploader = json.optNonNullString("uploader") ?: json.optNonNullString("channel"),
+            thumbnailUrl = extractBestThumbnail(json) ?: entries.firstOrNull()?.thumbnailUrl,
+            extractor = rootExtractor,
+            entries = entries
+        )
+    }
+
+    private fun resolveEntryUrl(
+        entry: JSONObject,
+        entryId: String,
+        isYouTubeEntry: Boolean
+    ): String? {
+        val webpageUrl = entry.optNonNullString("webpage_url")
+        if (webpageUrl != null && webpageUrl.startsWith("http", ignoreCase = true)) {
+            return webpageUrl
+        }
+        val rawUrl = entry.optNonNullString("url")
+        if (rawUrl != null && rawUrl.startsWith("http", ignoreCase = true)) {
+            return rawUrl
+        }
+        if (isYouTubeEntry && YOUTUBE_ID_REGEX.matches(entryId)) {
+            return "https://www.youtube.com/watch?v=$entryId"
+        }
+        return null
+    }
+
+    private fun extractBestThumbnail(json: JSONObject): String? {
+        json.optNonNullString("thumbnail")?.let { return it }
+        val thumbnails = json.optJSONArray("thumbnails") ?: return null
+        var bestUrl: String? = null
+        var bestScore = Int.MIN_VALUE
+
+        for (i in 0 until thumbnails.length()) {
+            val thumb = thumbnails.optJSONObject(i) ?: continue
+            val url = thumb.optNonNullString("url") ?: continue
+            val width = thumb.optInt("width", 0)
+            // Prioriza miniaturas nítidas (~320-640px) sin descargar banners gigantes innecesarios
+            val score = when {
+                width in 300..640 -> 10_000 + width
+                width > 640 -> 8_000 - (width - 640)
+                width > 0 -> width
+                else -> i
+            }
+            if (score >= bestScore) {
+                bestScore = score
+                bestUrl = url
+            }
+        }
+        return bestUrl
+    }
+
+    private fun isUnavailableEntryTitle(title: String): Boolean {
+        val lower = title.trim().lowercase(Locale.ROOT)
+        return lower == "[deleted video]" ||
+            lower == "[private video]" ||
+            lower == "[unavailable video]"
+    }
+
+    private fun JSONObject.optNonNullString(key: String): String? {
+        if (isNull(key)) return null
+        return optString(key).trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+    }
+
+    private fun JSONObject.optDurationSeconds(): Long {
+        if (isNull("duration")) return 0L
+        val value = optDouble("duration", Double.NaN)
+        return if (!value.isNaN() && value > 0.0) value.toLong() else 0L
     }
 
     /**
@@ -284,14 +472,32 @@ class WalrusViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        val context = getApplication<Application>()
+        val outputDirPath = MediaStorageHelper.getPublicWalrusDir().absolutePath
+
+        val playlist = currentState.playlistMetadata
+        if (playlist != null) {
+            val selectedItems = playlist.selectedEntries.map {
+                DownloadQueueItem(url = it.url, title = it.title)
+            }
+            if (selectedItems.isEmpty()) {
+                showMessage(str(R.string.error_no_videos_selected))
+                return
+            }
+            DownloadService.startPlaylistDownload(
+                context = context,
+                items = selectedItems,
+                format = currentState.selectedFormat,
+                outputDirPath = outputDirPath
+            )
+            return
+        }
+
         val targetUrl = (currentState.videoMetadata?.url ?: currentState.urlInput).trim()
         if (targetUrl.isBlank()) {
             _uiState.update { it.copy(analyzeError = str(R.string.error_url_required_before_download)) }
             return
         }
-
-        val context = getApplication<Application>()
-        val outputDirPath = MediaStorageHelper.getPublicWalrusDir().absolutePath
 
         DownloadService.startDownload(
             context = context,
@@ -522,5 +728,6 @@ class WalrusViewModel(application: Application) : AndroidViewModel(application) 
 
         // Extrae la fecha inicial de versiones yt-dlp como "2026.10.22" o "2026.10.22.232812"
         private val VERSION_DATE_REGEX = Regex("""^(\d{4})\.(\d{2})\.(\d{2})""")
+        private val YOUTUBE_ID_REGEX = Regex("""^[A-Za-z0-9_-]{11}$""")
     }
 }
